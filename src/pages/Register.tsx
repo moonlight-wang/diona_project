@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { supabase } from "@/integrations/supabase/client";
 
 export default function Register() {
   const [loading, setLoading] = useState(false);
@@ -89,60 +90,28 @@ export default function Register() {
     try {
       setLoading(true);
       
-      // Map frontend role to database enum
-      let dbRole: 'client' | 'psychologist' | 'counsellor' | 'social_worker' | 'admin' = 'client';
-      if (formData.role === 'therapist') {
-        dbRole = 'psychologist';
-      } else if (formData.role === 'orgadmin') {
-        dbRole = 'admin';
-      } else if (formData.role === 'intake') {
-        dbRole = 'social_worker';
-      } else {
-        dbRole = 'client';
-      }
-
-      // Import supabase dynamically to avoid circular dependencies
-      const { supabase } = await import('@/integrations/supabase/client');
-      
-      // Sign up with Supabase Auth
-      const { data: authData, error: signUpError } = await supabase.auth.signUp({
+      // Register user with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signUp({
         email: formData.email,
         password: formData.password,
+
         options: {
           data: {
-            full_name: formData.name,
-            role: dbRole,
+            name: formData.name,
+            role: formData.role,
           },
-          emailRedirectTo: `${window.location.origin}/`,
         },
       });
 
-      if (signUpError) {
-        throw signUpError;
+      if (authError) {
+        throw new Error(authError.message);
       }
 
       if (!authData.user) {
-        throw new Error('User creation failed');
+        throw new Error("Failed to create user account");
       }
-
-      // The handle_new_user_comprehensive trigger will create the user_profile
-      // but we need to add them to a tenant
-      const { error: profileError } = await supabase
-        .from('user_profiles')
-        .update({
-          full_name: formData.name,
-          role: dbRole,
-          specializations: formData.specialization ? [formData.specialization] : null,
-        })
-        .eq('user_id', authData.user.id);
-
-      if (profileError) {
-        console.error('Profile update error:', profileError);
-      }
-
-      // Navigate to login
       navigate("/login", { 
-        state: { message: "Account created successfully! Please check your email to verify your account, then log in." } 
+        state: { message: "Account created. Please log in." } 
       });
     } catch (error: any) {
       console.error("Registration error:", error);

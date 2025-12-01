@@ -41,6 +41,45 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   // Check if user is logged in on initial load
   useEffect(() => {
+    const checkAuthStatus = async () => {
+      try {
+        // Get current session from Supabase
+        const { data: { session } } = await supabase.auth.getSession();
+        
+        if (session?.user) {
+          // Get user profile from database
+          const { data: userProfile, error } = await supabase
+            .from('user_profiles')
+            .select('*')
+            .eq('user_id', session.user.id)
+            .single();
+
+          if (error) {
+            console.error('Error fetching user profile:', error);
+            setIsLoading(false);
+            return;
+          }
+
+          if (userProfile) {
+            const user: User = {
+              id: userProfile.user_id,
+              email: userProfile.email,
+              name: userProfile.full_name,
+              role: userProfile.role as UserRole,
+              avatar: userProfile.avatar_url || undefined,
+              company: userProfile.organization || undefined,
+              title: userProfile.title || undefined
+            };
+            setCurrentUser(user);
+            localStorage.setItem('user', JSON.stringify(user));
+          }
+        }
+      } catch (error) {
+        console.error('Auth status check error:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
     // Set up auth state listener
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
@@ -111,41 +150,53 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setIsLoading(true);
     
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      // Sign in with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
 
-      if (error) throw error;
+      if (authError) {
+        throw new Error(authError.message);
+      }
 
-      // Fetch user profile
-      if (data.user) {
-        const { data: profile, error: profileError } = await supabase
-          .from('user_profiles')
-          .select('*')
-          .eq('user_id', data.user.id)
-          .single();
+      if (!authData.user) {
+        throw new Error("Failed to login");
+      }
 
-        if (profileError) throw profileError;
+      // Get user profile from database
+      const { data: userProfile, error: profileError } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .eq('user_id', authData.user.id)
+        .single();
 
-        if (profile) {
-          const user: User = {
-            id: data.user.id,
-            email: data.user.email || '',
-            name: profile.full_name,
-            role: profile.role as UserRole,
-            avatar: profile.avatar_url,
-          };
+      if (profileError) {
+        throw new Error(`Failed to fetch user profile: ${profileError.message}`);
+      }
 
-          setCurrentUser(user);
-          
-          // Redirect based on user role
-          if (user.role === 'client' || user.role === 'claimant') {
-            navigate('/client/dashboard');
-          } else {
-            navigate('/dashboard');
-          }
-        }
+      if (!userProfile) {
+        throw new Error("User profile not found");
+      }
+
+      const user: User = {
+        id: userProfile.user_id,
+        email: userProfile.email,
+        name: userProfile.full_name,
+        role: userProfile.role as UserRole,
+        avatar: userProfile.avatar_url || undefined,
+        company: userProfile.organization || undefined,
+        title: userProfile.title || undefined
+      };
+
+      setCurrentUser(user);
+      localStorage.setItem('user', JSON.stringify(user));
+      
+      // Redirect based on user role
+      if (user.role === 'client' || user.role === 'claimant') {
+        navigate('/client/dashboard');
+      } else {
+        navigate('/dashboard');
       }
     } catch (error: any) {
       console.error('Login error:', error);
@@ -157,10 +208,15 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   // Logout function
   const logout = async () => {
-    await supabase.auth.signOut();
-    setCurrentUser(null);
-    setSession(null);
-    navigate('/login');
+    try {
+      await supabase.auth.signOut();
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      setCurrentUser(null);
+      localStorage.removeItem('user');
+      navigate('/login');
+    }
   };
 
   const value = {
