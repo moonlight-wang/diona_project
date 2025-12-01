@@ -1,6 +1,7 @@
 import React, { createContext, useState, useContext, useEffect, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UserRole } from '../types';
+import { supabase } from '@/integrations/supabase/client';
 
 // User interface
 export interface User {
@@ -37,14 +38,44 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   // Check if user is logged in on initial load
   useEffect(() => {
-    const checkAuthStatus = () => {
-      // In a real app, we'd check with the backend
-      // For demo, we'll check localStorage
-      const storedUser = localStorage.getItem('user');
-      if (storedUser) {
-        setCurrentUser(JSON.parse(storedUser));
+    const checkAuthStatus = async () => {
+      try {
+        // Get current session from Supabase
+        const { data: { session } } = await supabase.auth.getSession();
+        
+        if (session?.user) {
+          // Get user profile from database
+          const { data: userProfile, error } = await supabase
+            .from('user_profiles')
+            .select('*')
+            .eq('user_id', session.user.id)
+            .single();
+
+          if (error) {
+            console.error('Error fetching user profile:', error);
+            setIsLoading(false);
+            return;
+          }
+
+          if (userProfile) {
+            const user: User = {
+              id: userProfile.user_id,
+              email: userProfile.email,
+              name: userProfile.full_name,
+              role: userProfile.role as UserRole,
+              avatar: userProfile.avatar_url || undefined,
+              company: userProfile.organization || undefined,
+              title: userProfile.title || undefined
+            };
+            setCurrentUser(user);
+            localStorage.setItem('user', JSON.stringify(user));
+          }
+        }
+      } catch (error) {
+        console.error('Auth status check error:', error);
+      } finally {
+        setIsLoading(false);
       }
-      setIsLoading(false);
     };
 
     checkAuthStatus();
@@ -55,77 +86,45 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setIsLoading(true);
     
     try {
-      // Simulate API call delay
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      // Sign in with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
 
-      // Demo users for testing different roles
-      const demoUsers: Record<string, User> = {
-        "admin@example.com": {
-          id: "admin1",
-          email: "admin@example.com",
-          name: "Admin User",
-          role: "admin",
-          avatar: "https://i.pravatar.cc/150?u=admin"
-        },
-        "lawyer@example.com": {
-          id: "lawyer1",
-          email: "lawyer@example.com",
-          name: "John Smith",
-          role: "lawyer",
-          avatar: "https://i.pravatar.cc/150?u=lawyer",
-          company: "Smith & Associates",
-          title: "Senior Partner"
-        },
-        "therapist@example.com": {
-          id: "therapist1",
-          email: "therapist@example.com",
-          name: "Dr. Emma Wilson",
-          role: "therapist",
-          avatar: "https://i.pravatar.cc/150?u=therapist",
-          company: "Mind Wellness Clinic",
-          title: "Clinical Psychologist"
-        },
-        "claimant@example.com": {
-          id: "client1",
-          email: "claimant@example.com",
-          name: "Sarah Johnson",
-          role: "claimant",
-          avatar: "https://i.pravatar.cc/150?u=client"
-        },
-        "client@example.com": {
-          id: "client2",
-          email: "client@example.com",
-          name: "Sarah Johnson",
-          role: "client",
-          avatar: "https://i.pravatar.cc/150?u=client"
-        },
-        "orgadmin@example.com": {
-          id: "orgadmin1",
-          email: "orgadmin@example.com",
-          name: "Admin User",
-          role: "orgadmin",
-          avatar: "https://i.pravatar.cc/150?u=orgadmin"
-        },
-        "intake@example.com": {
-          id: "intake1",
-          email: "intake@example.com",
-          name: "John Smith",
-          role: "intake",
-          avatar: "https://i.pravatar.cc/150?u=intake",
-          company: "Intake Services",
-          title: "Intake Officer"
-        }
-      };
-
-      // Check if email exists
-      if (!demoUsers[email]) {
-        throw new Error("Invalid email or password");
+      if (authError) {
+        throw new Error(authError.message);
       }
 
-      // In a real app, we would check password here
-      // For demo, any password is valid
+      if (!authData.user) {
+        throw new Error("Failed to login");
+      }
 
-      const user = demoUsers[email];
+      // Get user profile from database
+      const { data: userProfile, error: profileError } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .eq('user_id', authData.user.id)
+        .single();
+
+      if (profileError) {
+        throw new Error(`Failed to fetch user profile: ${profileError.message}`);
+      }
+
+      if (!userProfile) {
+        throw new Error("User profile not found");
+      }
+
+      const user: User = {
+        id: userProfile.user_id,
+        email: userProfile.email,
+        name: userProfile.full_name,
+        role: userProfile.role as UserRole,
+        avatar: userProfile.avatar_url || undefined,
+        company: userProfile.organization || undefined,
+        title: userProfile.title || undefined
+      };
+
       setCurrentUser(user);
       localStorage.setItem('user', JSON.stringify(user));
       
@@ -144,10 +143,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   // Logout function
-  const logout = () => {
-    setCurrentUser(null);
-    localStorage.removeItem('user');
-    navigate('/login');
+  const logout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      setCurrentUser(null);
+      localStorage.removeItem('user');
+      navigate('/login');
+    }
   };
 
   const value = {

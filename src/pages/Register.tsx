@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { supabase } from "@/integrations/supabase/client";
 
 export default function Register() {
   const [loading, setLoading] = useState(false);
@@ -89,14 +90,28 @@ export default function Register() {
     try {
       setLoading(true);
       
-      // Simulate API request
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
-      // In a real app, we would register the user with the backend
-      
-      // Mock success, navigate to login
+      // Register user with Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signUp({
+        email: formData.email,
+        password: formData.password,
+
+        options: {
+          data: {
+            name: formData.name,
+            role: formData.role,
+          },
+        },
+      });
+
+      if (authError) {
+        throw new Error(authError.message);
+      }
+
+      if (!authData.user) {
+        throw new Error("Failed to create user account");
+      }
       navigate("/login", { 
-        state: { message: "Account created. Please log in." } 
+        state: { message: "Account created successfully. Please log in." } 
       });
     } catch (error) {
       console.error("Registration error:", error);
